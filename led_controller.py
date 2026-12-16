@@ -7,7 +7,6 @@ Run (project virtual environment):
 import asyncio
 import json
 import queue
-import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -17,9 +16,7 @@ from bleak import BleakClient, BleakScanner
 
 from sync_modes import Sync
 
-# Next to the .exe when built with PyInstaller, otherwise next to this script.
-APP_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).parent
-SETTINGS_FILE = APP_DIR / "settings.json"
+SETTINGS_FILE = Path(__file__).with_name("settings.json")
 
 # fff3 is used by most strips, ffe1 by some variants.
 WRITE_UUIDS = (
@@ -308,10 +305,11 @@ class App:
         cal = ttk.LabelFrame(main, text="Calibration (lower a channel that looks too strong)", padding=8)
         cal.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         cal.columnconfigure(1, weight=1)
-        for i, name in enumerate(("Red", "Green", "Blue")):
+        self.cal_sliders = [
             self.slider(cal, i, name, self.gains[i], lambda v, i=i: self.set_gain(i, v), low=0)
+            for i, name in enumerate(("Red", "Green", "Blue"))
+        ]
         ttk.Button(cal, text="Reset", command=self.reset_calibration).grid(row=3, column=0, sticky="w", pady=(4, 0))
-        self.cal_sliders = cal
         row += 1
 
         self.status = tk.StringVar(value="Close the phone app, then press Scan.")
@@ -413,9 +411,11 @@ class App:
             self.send_color(last["value"])      # show the change right away
 
     def reset_calibration(self):
-        sliders = [w for w in self.cal_sliders.winfo_children() if isinstance(w, ttk.Scale)]
-        for s in sliders:
-            s.set(100)                           # triggers set_gain for each channel
+        self.set_calibration((100, 100, 100))
+
+    def set_calibration(self, gains):
+        for slider, gain in zip(self.cal_sliders, gains):
+            slider.set(gain)                     # triggers set_gain for each channel
 
     # ----- sync -----
     def start_sync(self, mode):
@@ -443,6 +443,7 @@ class App:
             **self.settings["last"],
             "brightness": self.settings["brightness"],
             "speed": self.settings["speed"],
+            "calibration": list(self.gains),
         }
         self.save()
         self.refresh_presets()
@@ -454,6 +455,10 @@ class App:
         if not preset:
             self.status.set("Pick a preset first.")
             return
+        # Set first, so calibration changes don't briefly show the previous color.
+        self.settings["last"] = {"kind": preset["kind"], "value": preset["value"]}
+        if "calibration" in preset:                 # older presets don't have it
+            self.set_calibration(preset["calibration"])
         self.brightness.set(preset["brightness"])   # sliders send their own commands
         self.speed.set(preset["speed"])
         if preset["kind"] == "effect":
